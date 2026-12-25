@@ -37,6 +37,10 @@ on:
           - "16"
           - "8"
 
+concurrency:
+  group: build-rbf-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-rbf:
     runs-on: ubuntu-latest
@@ -81,6 +85,8 @@ jobs:
           ]
           lines.extend([
               "set_global_assignment -name NUM_PARALLEL_PROCESSORS 4",
+              "set_global_assignment -name VERILOG_MACRO ZET98_Z486_PIPELINE_REGS=2",
+              "set_global_assignment -name VERILOG_MACRO ZET98_UPPER_RAM_ICACHE=1",
               "set_global_assignment -name VERILOG_MACRO ZET98_Z486_PLRU_MLAB=1",
               "set_global_assignment -name VERILOG_MACRO ZET98_Z486_DTAG_MLAB=1",
               *(
