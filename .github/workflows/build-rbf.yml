@@ -14,10 +14,10 @@ on:
         options:
           - "75"
           - "90"
-      seed:
-        description: "Quartus fitter seed (B279/B281 defaults: 10 for 75MHz, 3 for 90MHz)"
+      seeds:
+        description: "Comma-separated Quartus fitter seeds (1-6 seeds, built in parallel)"
         required: true
-        default: "3"
+        default: "4,7,10"
         type: string
       opt_technique:
         description: "Synthesis optimization technique (AREA recommended for B279+)"
@@ -42,12 +42,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      seeds: ${{ steps.parse.outputs.seeds }}
+    steps:
+      - id: parse
+        env:
+          RAW_SEEDS: ${{ inputs.seeds || '4,7,10' }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          raw = os.environ["RAW_SEEDS"]
+          seeds = [s.strip() for s in raw.split(",") if s.strip()]
+          if not seeds or len(seeds) > 6:
+              raise SystemExit(f"Expected 1-6 seeds, got: {raw!r}")
+          for s in seeds:
+              if not re.fullmatch(r"[1-9][0-9]?", s):
+                  raise SystemExit(f"Invalid seed: {s!r}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"seeds={json.dumps(seeds)}\n")
+          PY
+
   build-rbf:
+    name: Build (${{ inputs.clock_mhz || '90' }} MHz, seed ${{ matrix.seed }})
+    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(needs.prepare.outputs.seeds) }}
     env:
       CLOCK_MHZ: ${{ inputs.clock_mhz || '90' }}
-      FITTER_SEED: ${{ inputs.seed || '3' }}
+      FITTER_SEED: ${{ matrix.seed }}
       OPT_TECHNIQUE: ${{ inputs.opt_technique || 'AREA' }}
       ICACHE_KB: ${{ inputs.icache_kb || '32' }}
     steps:
@@ -183,10 +211,10 @@ jobs:
               cat artifacts/release-Zet98MiSTer.sta.summary
               echo '```'
             fi
-            if [ -f artifacts/quartus.log ] && grep -q '^Error' artifacts/quartus.log; then
+            if [ -f artifacts/quartus.log ] && grep -Eq '^[[:space:]]*Error' artifacts/quartus.log; then
               echo "### Quartus Errors"
               echo '```'
-              grep -E '^Error' artifacts/quartus.log | tail -n 30
+              grep -B 1 -E '^[[:space:]]*Error' artifacts/quartus.log | tail -n 50
               echo '```'
             fi
           } >> "${GITHUB_STEP_SUMMARY}"
@@ -195,6 +223,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: PC98_Z486_${{ env.CLOCK_MHZ }}_FONT_s${{ env.FITTER_SEED }}
+          name: PC98_Z486_${{ env.CLOCK_MHZ }}_FONT_s${{ matrix.seed }}
           path: artifacts/
           retention-days: 14
