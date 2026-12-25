@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: "Comma-separated clock:seed pairs (e.g. 90:4,75:10; 1-6 targets in parallel)"
+        description: "Comma-separated clock:seed pairs (e.g. 90:3,90:4,90:7,90:10; 1-6 targets in parallel)"
         required: true
-        default: "90:4,75:10"
+        default: "90:3,90:4,90:7,90:10"
         type: string
       opt_technique:
         description: "Synthesis optimization technique (AREA recommended for B279+)"
@@ -37,7 +37,7 @@ jobs:
     steps:
       - id: parse
         env:
-          RAW_TARGETS: ${{ inputs.targets || '90:4,75:10' }}
+          RAW_TARGETS: ${{ inputs.targets || '90:3,90:4,90:7,90:10' }}
         run: |
           python3 - <<'PY'
           import json, os, re
@@ -106,8 +106,6 @@ jobs:
               "set_global_assignment -name NUM_PARALLEL_PROCESSORS 4",
               "set_global_assignment -name VERILOG_MACRO ZET98_Z486_PIPELINE_REGS=2",
               "set_global_assignment -name VERILOG_MACRO ZET98_UPPER_RAM_ICACHE=1",
-              "set_global_assignment -name VERILOG_MACRO ZET98_Z486_PLRU_MLAB=1",
-              "set_global_assignment -name VERILOG_MACRO ZET98_Z486_DTAG_MLAB=1",
               *(
                   [f"set_global_assignment -name VERILOG_MACRO ZET98_Z486_ICACHE_SET_BITS={9 if icache == '32' else 8}"]
                   if icache != "8" else []
