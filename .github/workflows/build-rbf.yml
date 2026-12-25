@@ -9,15 +9,15 @@ on:
       clock_mhz:
         description: "CPU system clock (MHz)"
         required: true
-        default: "75"
+        default: "90"
         type: choice
         options:
           - "75"
           - "90"
       seed:
-        description: "Quartus fitter seed (B279 defaults: 10 for 75MHz, 4 for 90MHz)"
+        description: "Quartus fitter seed (B279/B281 defaults: 10 for 75MHz, 3 for 90MHz)"
         required: true
-        default: "10"
+        default: "3"
         type: string
       opt_technique:
         description: "Synthesis optimization technique (AREA recommended for B279+)"
@@ -42,8 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
-      CLOCK_MHZ: ${{ inputs.clock_mhz || '75' }}
-      FITTER_SEED: ${{ inputs.seed || '10' }}
+      CLOCK_MHZ: ${{ inputs.clock_mhz || '90' }}
+      FITTER_SEED: ${{ inputs.seed || '3' }}
       OPT_TECHNIQUE: ${{ inputs.opt_technique || 'AREA' }}
       ICACHE_KB: ${{ inputs.icache_kb || '32' }}
     steps:
