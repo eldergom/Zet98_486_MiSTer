@@ -27,6 +27,15 @@ on:
         options:
           - "AREA"
           - "SPEED"
+      icache_kb:
+        description: "z486 L1 instruction cache size (KB)"
+        required: true
+        default: "32"
+        type: choice
+        options:
+          - "32"
+          - "16"
+          - "8"
 
 jobs:
   build-rbf:
@@ -36,6 +45,7 @@ jobs:
       CLOCK_MHZ: ${{ inputs.clock_mhz || '75' }}
       FITTER_SEED: ${{ inputs.seed || '10' }}
       OPT_TECHNIQUE: ${{ inputs.opt_technique || 'AREA' }}
+      ICACHE_KB: ${{ inputs.icache_kb || '32' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -54,12 +64,15 @@ jobs:
           clock = os.environ["CLOCK_MHZ"]
           seed = os.environ["FITTER_SEED"]
           opt = os.environ["OPT_TECHNIQUE"]
+          icache = os.environ["ICACHE_KB"]
           if clock not in ("75", "90"):
               raise SystemExit(f"Unsupported clock: {clock}")
           if not re.fullmatch(r"[1-9][0-9]?", seed):
               raise SystemExit(f"Invalid seed: {seed}")
           if opt not in ("AREA", "SPEED"):
               raise SystemExit(f"Invalid opt_technique: {opt}")
+          if icache not in ("8", "16", "32"):
+              raise SystemExit(f"Invalid icache_kb: {icache}")
 
           qsf_path = Path("Zet98/v17/release-Zet98MiSTer.qsf")
           lines = [
@@ -68,7 +81,12 @@ jobs:
           ]
           lines.extend([
               "set_global_assignment -name NUM_PARALLEL_PROCESSORS 4",
-              "set_global_assignment -name VERILOG_MACRO ZET98_Z486_ICACHE_SET_BITS=9",
+              "set_global_assignment -name VERILOG_MACRO ZET98_Z486_PLRU_MLAB=1",
+              "set_global_assignment -name VERILOG_MACRO ZET98_Z486_DTAG_MLAB=1",
+              *(
+                  [f"set_global_assignment -name VERILOG_MACRO ZET98_Z486_ICACHE_SET_BITS={9 if icache == '32' else 8}"]
+                  if icache != "8" else []
+              ),
               "set_global_assignment -name VERILOG_MACRO ZET98_NATIVE_DDR=1",
               "set_global_assignment -name VERILOG_MACRO ZET98_NATIVE_WRITE_HOLD=2",
               "set_global_assignment -name VERILOG_MACRO ZET98_MPU_UART=1",
@@ -157,6 +175,12 @@ jobs:
               echo "### Timing Summary"
               echo '```'
               cat artifacts/release-Zet98MiSTer.sta.summary
+              echo '```'
+            fi
+            if [ -f artifacts/quartus.log ] && grep -q '^Error' artifacts/quartus.log; then
+              echo "### Quartus Errors"
+              echo '```'
+              grep -E '^Error' artifacts/quartus.log | tail -n 30
               echo '```'
             fi
           } >> "${GITHUB_STEP_SUMMARY}"
