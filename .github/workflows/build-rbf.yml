@@ -1,0 +1,170 @@
+name: Build Zet98 Custom Font RBF
+
+on:
+  push:
+    branches:
+      - build/custom-font-rbf
+  workflow_dispatch:
+    inputs:
+      clock_mhz:
+        description: "CPU system clock (MHz)"
+        required: true
+        default: "75"
+        type: choice
+        options:
+          - "75"
+          - "90"
+      seed:
+        description: "Quartus fitter seed (B279 defaults: 10 for 75MHz, 4 for 90MHz)"
+        required: true
+        default: "10"
+        type: string
+      opt_technique:
+        description: "Synthesis optimization technique (AREA recommended for B279+)"
+        required: true
+        default: "AREA"
+        type: choice
+        options:
+          - "AREA"
+          - "SPEED"
+
+jobs:
+  build-rbf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      CLOCK_MHZ: ${{ inputs.clock_mhz || '75' }}
+      FITTER_SEED: ${{ inputs.seed || '10' }}
+      OPT_TECHNIQUE: ${{ inputs.opt_technique || 'AREA' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space for Quartus container
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Configure QSF, SDC, and build_id for z486 release profile
+        run: |
+          python3 - <<'PY'
+          import datetime, os, re
+          from pathlib import Path
+
+          clock = os.environ["CLOCK_MHZ"]
+          seed = os.environ["FITTER_SEED"]
+          opt = os.environ["OPT_TECHNIQUE"]
+          if clock not in ("75", "90"):
+              raise SystemExit(f"Unsupported clock: {clock}")
+          if not re.fullmatch(r"[1-9][0-9]?", seed):
+              raise SystemExit(f"Invalid seed: {seed}")
+          if opt not in ("AREA", "SPEED"):
+              raise SystemExit(f"Invalid opt_technique: {opt}")
+
+          qsf_path = Path("Zet98/v17/release-Zet98MiSTer.qsf")
+          lines = [
+              line for line in qsf_path.read_text(encoding="utf-8").splitlines()
+              if "zet-1.3.1" not in line
+          ]
+          lines.extend([
+              "set_global_assignment -name NUM_PARALLEL_PROCESSORS 4",
+              "set_global_assignment -name VERILOG_MACRO ZET98_Z486_ICACHE_SET_BITS=9",
+              "set_global_assignment -name VERILOG_MACRO ZET98_NATIVE_DDR=1",
+              "set_global_assignment -name VERILOG_MACRO ZET98_NATIVE_WRITE_HOLD=2",
+              "set_global_assignment -name VERILOG_MACRO ZET98_MPU_UART=1",
+              "set_global_assignment -name VERILOG_MACRO ZET98_RAW_IDE=1",
+              "set_global_assignment -name VERILOG_MACRO ZET98_JT08=1",
+              "set_global_assignment -name VERILOG_MACRO ZET98_PCM86=1",
+              "set_global_assignment -name VERILOG_MACRO ZET98_PEGC=1",
+              "set_global_assignment -name VERILOG_MACRO ZET98_EXT_RAM_MB=64",
+              "set_global_assignment -name VERILOG_MACRO ZET98_AO486=1",
+              "set_global_assignment -name VERILOG_MACRO ZET98_CYCLONEV_READY_MUX=1",
+              "set_global_assignment -name QIP_FILE ../../rtl/cpu/z486_pc98.qip",
+              "set_global_assignment -name VERILOG_MACRO ZET98_Z486=1",
+              'set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT"',
+              'set_global_assignment -name QII_AUTO_PACKED_REGISTERS "NORMAL"',
+              "set_global_assignment -name ENABLE_BENEFICIAL_SKEW_OPTIMIZATION ON",
+              f"set_global_assignment -name SEED {seed}",
+              'set_instance_assignment -name QII_AUTO_PACKED_REGISTERS OFF -to "*|vlines_pixel_source*"',
+              'set_instance_assignment -name QII_AUTO_PACKED_REGISTERS OFF -to "*|VLINESC*"',
+              'set_instance_assignment -name QII_AUTO_PACKED_REGISTERS OFF -to "*|ram|FECRDAT*"',
+              'set_instance_assignment -name ALLOW_SYNCH_CTRL_USAGE OFF -to "*|ram|FECRDAT*"',
+              'set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to "*|ram|FECRDAT*"',
+              f"set_global_assignment -name VERILOG_MACRO ZET98_TURBO{clock}=1",
+              'set_global_assignment -name FITTER_EFFORT "STANDARD FIT"',
+              "set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON",
+              "set_global_assignment -name PHYSICAL_SYNTHESIS_EFFORT EXTRA",
+              "set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON",
+              f"set_global_assignment -name OPTIMIZATION_TECHNIQUE {opt}",
+              "set_global_assignment -name OPTIMIZE_POWER_DURING_SYNTHESIS OFF",
+              "set_global_assignment -name ROUTER_REGISTER_DUPLICATION ON",
+              "set_global_assignment -name FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION ALWAYS",
+          ])
+          qsf_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+          sdc_path = Path("Zet98/v17/Zet98MiSTer.sdc")
+          sdc = sdc_path.read_text(encoding="utf-8")
+          if "set pegc_enabled 0" not in sdc:
+              raise SystemExit("Missing set pegc_enabled 0 in Zet98MiSTer.sdc")
+          sdc_path.write_text(sdc.replace("set pegc_enabled 0", "set pegc_enabled 1", 1), encoding="utf-8")
+
+          today = datetime.datetime.now(datetime.timezone.utc).strftime("%y%m%d")
+          Path("Zet98/v17/build_id.v").write_text(f'`define BUILD_DATE "{today}"\n', encoding="utf-8")
+          print(f"Configured z486 {clock}MHz seed={seed} opt={opt} BUILD_DATE={today}")
+          PY
+
+      - name: Compile Cyclone V bitstream with Quartus 17.0.2
+        run: |
+          set -o pipefail
+          docker run --rm \
+            -v "${PWD}:/project" \
+            -w /project/Zet98/v17 \
+            theypsilon/quartus-lite-c5:17.0.2 \
+            bash -euo pipefail -c '
+              quartus_sh -t ../../scripts/check-z486-fit-assignments.tcl
+              quartus_sh --flow compile Zet98 -c release-Zet98MiSTer
+              quartus_cdb -t ../../scripts/check-hps-peripherals.tcl 1
+              quartus_cdb -t ../../scripts/check-fec-route.tcl
+            ' 2>&1 | tee quartus.log
+
+      - name: Collect RBF and reports
+        if: always()
+        run: |
+          mkdir -p artifacts
+          BUILD_DATE=$(date -u +%Y%m%d)
+          OUT_DIR="Zet98/v17/output_files"
+          if [ -f "${OUT_DIR}/release-Zet98MiSTer.rbf" ]; then
+            RBF_NAME="PC98_Z486_${CLOCK_MHZ}_FONT_s${FITTER_SEED}_${BUILD_DATE}.rbf"
+            cp "${OUT_DIR}/release-Zet98MiSTer.rbf" "artifacts/${RBF_NAME}"
+            (cd artifacts && sha256sum "${RBF_NAME}" > "${RBF_NAME}.sha256")
+          fi
+          for f in release-Zet98MiSTer.sta.summary release-Zet98MiSTer.fit.summary release-Zet98MiSTer.map.summary; do
+            if [ -f "${OUT_DIR}/${f}" ]; then
+              cp "${OUT_DIR}/${f}" artifacts/
+            fi
+          done
+          [ -f quartus.log ] && cp quartus.log artifacts/
+
+          {
+            echo "## Zet98 Custom Font Build (${CLOCK_MHZ} MHz, seed ${FITTER_SEED}, ${OPT_TECHNIQUE})"
+            if [ -f artifacts/release-Zet98MiSTer.fit.summary ]; then
+              echo "### Fitter Summary"
+              echo '```'
+              cat artifacts/release-Zet98MiSTer.fit.summary
+              echo '```'
+            fi
+            if [ -f artifacts/release-Zet98MiSTer.sta.summary ]; then
+              echo "### Timing Summary"
+              echo '```'
+              cat artifacts/release-Zet98MiSTer.sta.summary
+              echo '```'
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload RBF and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PC98_Z486_${{ env.CLOCK_MHZ }}_FONT_s${{ env.FITTER_SEED }}
+          path: artifacts/
+          retention-days: 14
