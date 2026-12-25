@@ -6,18 +6,10 @@ on:
       - build/custom-font-rbf
   workflow_dispatch:
     inputs:
-      clock_mhz:
-        description: "CPU system clock (MHz)"
+      targets:
+        description: "Comma-separated clock:seed pairs (e.g. 90:4,75:10; 1-6 targets in parallel)"
         required: true
-        default: "90"
-        type: choice
-        options:
-          - "75"
-          - "90"
-      seeds:
-        description: "Comma-separated Quartus fitter seeds (1-6 seeds, built in parallel)"
-        required: true
-        default: "4,7,10"
+        default: "90:4,75:10"
         type: string
       opt_technique:
         description: "Synthesis optimization technique (AREA recommended for B279+)"
@@ -37,45 +29,44 @@ on:
           - "16"
           - "8"
 
-concurrency:
-  group: build-rbf-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   prepare:
     runs-on: ubuntu-latest
     outputs:
-      seeds: ${{ steps.parse.outputs.seeds }}
+      targets: ${{ steps.parse.outputs.targets }}
     steps:
       - id: parse
         env:
-          RAW_SEEDS: ${{ inputs.seeds || '4,7,10' }}
+          RAW_TARGETS: ${{ inputs.targets || '90:4,75:10' }}
         run: |
           python3 - <<'PY'
           import json, os, re
-          raw = os.environ["RAW_SEEDS"]
-          seeds = [s.strip() for s in raw.split(",") if s.strip()]
-          if not seeds or len(seeds) > 6:
-              raise SystemExit(f"Expected 1-6 seeds, got: {raw!r}")
-          for s in seeds:
-              if not re.fullmatch(r"[1-9][0-9]?", s):
-                  raise SystemExit(f"Invalid seed: {s!r}")
+          raw = os.environ["RAW_TARGETS"]
+          items = [s.strip() for s in raw.split(",") if s.strip()]
+          if not items or len(items) > 6:
+              raise SystemExit(f"Expected 1-6 targets, got: {raw!r}")
+          targets = []
+          for item in items:
+              m = re.fullmatch(r"(75|90):([1-9][0-9]?)", item)
+              if not m:
+                  raise SystemExit(f"Invalid target (expected 75:<seed> or 90:<seed>): {item!r}")
+              targets.append({"clock": m.group(1), "seed": m.group(2)})
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-              f.write(f"seeds={json.dumps(seeds)}\n")
+              f.write(f"targets={json.dumps(targets)}\n")
           PY
 
   build-rbf:
-    name: Build (${{ inputs.clock_mhz || '90' }} MHz, seed ${{ matrix.seed }})
+    name: Build (${{ matrix.target.clock }} MHz, seed ${{ matrix.target.seed }})
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        seed: ${{ fromJSON(needs.prepare.outputs.seeds) }}
+        target: ${{ fromJSON(needs.prepare.outputs.targets) }}
     env:
-      CLOCK_MHZ: ${{ inputs.clock_mhz || '90' }}
-      FITTER_SEED: ${{ matrix.seed }}
+      CLOCK_MHZ: ${{ matrix.target.clock }}
+      FITTER_SEED: ${{ matrix.target.seed }}
       OPT_TECHNIQUE: ${{ inputs.opt_technique || 'AREA' }}
       ICACHE_KB: ${{ inputs.icache_kb || '32' }}
     steps:
@@ -223,6 +214,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: PC98_Z486_${{ env.CLOCK_MHZ }}_FONT_s${{ matrix.seed }}
+          name: PC98_Z486_${{ matrix.target.clock }}_FONT_s${{ matrix.target.seed }}
           path: artifacts/
           retention-days: 14
