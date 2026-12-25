@@ -149,7 +149,7 @@ assign HDMI_FREEZE = 0;
 assign {UART_RTS, UART_DTR} = 0;
 assign DDRAM_CLK = clk_sys;
 
-assign LED_USER  = ioctl_download & ~ldr_done;
+assign LED_USER  = ldr_oe;
 assign LED_DISK  = {disk_led, sd_act};
 assign LED_POWER = 0;
 assign BUTTONS   = 0;
@@ -219,6 +219,7 @@ parameter CONF_STR = {
 	"P3oFG,Pad input,Both,Joystick only,Keyboard only;",
 	"P3oDE,Pad to keyboard,Numpad,Cursor keys,Buttons only,Off;",
 	"P4,Boot & storage;",
+	"P4F1,ROM,Load font;",
 	"P4OR,Empty boot,Wait for disk,Start BIOS;",
 	// Some DOS extenders (DX386 1.20: Doom, Wolfenstein 3D) fail with more
 	// than ~48 MB. The boot ROM publishes at most this much to the BIOS.
@@ -460,6 +461,7 @@ wire  [7:0] ioctl_index;
 wire        ioctl_wr;
 wire [24:0] ioctl_addr;
 wire  [7:0] ioctl_dout;
+wire        ioctl_wait;
 
 // Keyboard and mouse reach the core as hps_io events (no PS/2 serialisers):
 // see PS2IF/PS2DIRECT.vhd. The core reports the keyboard LED mask back.
@@ -745,7 +747,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(5)) hps_io
 	.ioctl_wr(ioctl_wr),
 	.ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout),
-	.ioctl_wait(ldr_wr),
+	.ioctl_wait(ioctl_wait),
 
 	.ps2_kbd_led_status(kbd_leds),
 	.ps2_kbd_led_use(3'b111),
@@ -764,13 +766,26 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(5)) hps_io
 
 /////////////////  RESET  /////////////////////////
 
-reg reset_n = 0;
-always @(posedge clk_sys) begin
-	reg old_download;
-	
-	old_download <= ioctl_download;
-	if(~old_download & ioctl_download) reset_n <= 1;
-end
+wire reset_n;
+wire [19:0] ldr_addr;
+wire ldr_oe, ldr_wr, ldr_ack, ldr_done, font_loading;
+
+font_loader_control rom_loader (
+	.clk(clk_sys),
+	.reset(!pll_locked),
+	.ioctl_download(ioctl_download),
+	.ioctl_index(ioctl_index),
+	.ioctl_wr(ioctl_wr),
+	.ioctl_addr(ioctl_addr),
+	.ldr_ack(ldr_ack),
+	.ldr_addr(ldr_addr),
+	.ldr_oe(ldr_oe),
+	.ldr_wr(ldr_wr),
+	.ioctl_wait(ioctl_wait),
+	.boot_done(ldr_done),
+	.font_active(font_loading),
+	.reset_n(reset_n)
+);
 
 wire reset = buttons[1] | status[6];
 ///////////////////////////////////////////////////
@@ -803,7 +818,7 @@ video_config_snapshot #(.WIDTH(3)) boot_prompt_cdc (
     .source_data(boot_prompt), .video_data(boot_prompt_video)
 );
 boot_media_control #(.RAW_IDE(RAW_IDE)) boot_control (
-    .clk(clk_sys), .reset(!pll_locked), .restart(reset), .rom_ready(ldr_done),
+    .clk(clk_sys), .reset(!pll_locked), .restart(reset | font_loading), .rom_ready(ldr_done),
     .start_without_disk(status[27]), .floppy_ready(floppy_present),
     .image_mounted(core_img_mounted), .image_size(core_img_size),
     .hold_boot(boot_hold), .prompt(boot_prompt)
@@ -908,13 +923,13 @@ Zet98MiSTer #(.SYSFREQ(SYS_CLK_KHZ), .CPU486(CPU486_ENABLED), .EXT_RAM_MB(EXT_RA
 	.pDdrRead(DDRAM_RD), .pDdrWrite(DDRAM_WE), .pDdrBusy(DDRAM_BUSY),
 	.pDdrReadValid(DDRAM_DOUT_READY), .pDdrReadData(DDRAM_DOUT),
 
-	.LDR_ADDR(ioctl_addr[19:0]),
+	.LDR_ADDR(ldr_addr),
 	.LDR_WDAT(ioctl_dout),
-	.LDR_OE(ioctl_download & ~ldr_done),
+	.LDR_OE(ldr_oe),
 	.LDR_WR(ldr_wr),
 	.LDR_ACK(ldr_ack),
 	.LDR_DONE(ldr_done),
-    .pBootHold(boot_hold), .pFloppyPresent(floppy_present),
+    .pBootHold(boot_hold | font_loading), .pFloppyPresent(floppy_present),
 
 	.pKbKey(ps2_key),
 	.pKbLed(kbd_leds),
@@ -979,21 +994,6 @@ Zet98MiSTer #(.SYSFREQ(SYS_CLK_KHZ), .CPU486(CPU486_ENABLED), .EXT_RAM_MB(EXT_RA
 
 	.rstn(reset_n & ~reset)
 );
-
-wire ldr_ack;
-reg ldr_wr = 0;
-reg ldr_done = 0;
-always @(posedge clk_sys) begin
-	reg old_ack, old_download;
-
-	old_download <= ioctl_download;
-	old_ack <= ldr_ack;
-
-	if(~old_ack & ldr_ack & ldr_wr) ldr_wr <= 0;
-	if(ioctl_wr & ~ldr_done) ldr_wr <= 1;
-
-	if(old_download & ~ioctl_download) ldr_done <= 1;
-end
 
 
 //////////////////   SD LED   ///////////////////

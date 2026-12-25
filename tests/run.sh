@@ -22,6 +22,7 @@ bash tests/run-graphics-address.sh
 bash tests/run-text-pixel-memory.sh
 bash tests/run-font-address.sh
 bash tests/run-font-tail.sh
+bash tests/run-font-loader.sh
 bash tests/run-video-counters.sh
 bash tests/run-video-config-snapshot.sh
 bash tests/run-video-scale.sh
